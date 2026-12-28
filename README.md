@@ -28,8 +28,11 @@ The output is a static `dist/` folder. Relative asset paths allow deployment bel
 
 - **44 selectable assemblies** in nine categories, including a smoked toolhead front cover reconstructed from official service photographs, with text search, visibility controls, category isolation and ghosting.
 - A six-step **How a print happens** tour: feed, heat, move, build, switch and cool. Each step frames and highlights its system, supplies official references and lets the visitor advance at their own pace. Finish or Escape restores the prior view; choosing a mode or component leaves the tour to explore freely.
-- Refined toolhead housing, perforated extruder face, inlet collars, nozzle taper, rounded ducts and door handle, plus toothed belt strips. Flexible guide tubes keep their rear ends anchored while their inlet ends follow the moving carriage.
-- Auto / Balanced / High render quality. Auto uses 1× pixel density and 512 px shadows in narrow viewer areas; High allows up to 1.5× and 1024 px shadows. Repeated belt teeth and leadscrew thread rings use instancing to reduce draw calls.
+- Exterior and visible assemblies shaped after official labelled photographs: wrap-around silver side shells with tinted windows, black fascia and glass, rear panel with louvred exhaust, clear smoked toolhead cover, die-cast extruder face, twin hotends in silicone socks, U-shaped cooling duct, sprung filament buffer and purge wiper. Flexible guide tubes keep their rear ends anchored while their inlet ends follow the moving carriage.
+- **Studio rendering:** softbox reflections, physically based finishes (powder coat, anodized and brushed aluminum, ground steel, textured PEI, smoked glass, circuit boards), soft shadows and contact shading. All textures are drawn in code at load time.
+- Auto / Balanced / High render quality. High adds ambient occlusion (N8AO), 4× antialiasing, 2048 px shadows and up to 2× pixel density. Auto uses Balanced in narrow viewers or after sustained slow frames, and a lighter setting without shadows when the browser has no GPU. `?quality=high` or `?quality=balanced` in the address sets it up front.
+- **Graphite / Daylight** studio backdrops, and dashed assembly guide lines in the exploded view (Viewer settings).
+- Selecting a part frames it to its own size, from its detailed side, and ghosts only the parts standing in front of it. Ghosted parts cast no shadow and can be clicked through.
 - Staged **0–100% explosion**, auto explode, Home, camera reset and seven camera presets.
 - Ten visualization modes: Standard, Exploded, Motion, Filament, Heat map, Airflow, Electronics, Maintenance, Print demo and Dual nozzle.
 - Left/right filament paths, moving XY gantry and Z bed, a growing layer example, and a simplified left-nozzle lift with a model/support-material specimen.
@@ -71,7 +74,12 @@ src/
     printGallery.ts               Print studies, feature colors and camera types
   scene/
     models.ts                     Original procedural component geometry
-    PrinterScene.tsx              Materials, selections, animation and rendering
+    kit.ts                        Solid-building toolkit; merges geometry by finish
+    materials.ts                  Procedural finishes and textures
+    Studio.tsx                    Lighting, reflections, backdrop and floor
+    Effects.tsx                   Ambient occlusion and output (High only, lazy)
+    Guides.tsx                    Assembly lines in the exploded view
+    PrinterScene.tsx              Selections, animation and rendering
     printPaths.ts                 Lantern layer paths and synchronized nozzle/bed sampling
     printPatterns.ts              Gallery path generation, feature counts and sampling
     PrintDemo.tsx                  Incrementally revealed deposition geometry
@@ -88,12 +96,13 @@ tests/
   explorer.spec.ts                 Production-browser interaction tests
 ```
 
-Geometry is generated once per scene mount. The scene is lazy loaded, pixel ratio is capped at 1.5, transparent materials avoid depth writes, airflow uses instanced particles, and idle scenes render on demand. The core Three.js vendor chunk is large by design (about 197 KB gzip); it contains the renderer used by every 3D mode. Sparse labels are repositioned or hidden to avoid collisions. Model construction has no external texture/CAD loading phase, so loading feedback reports engine and geometry preparation instead of a fabricated network percentage.
+Geometry is generated once per scene mount and merged to one mesh per finish per part; pointer picking uses bounding-volume trees (three-mesh-bvh). The scene is lazy loaded, pixel ratio is capped at 2, transparent materials avoid depth writes, airflow uses instanced particles, and idle scenes render on demand. The core Three.js vendor chunk is large by design (about 197 KB gzip); it contains the renderer used by every 3D mode. Sparse labels are repositioned or hidden to avoid collisions. Model construction has no external texture/CAD loading phase, so loading feedback reports engine and geometry preparation instead of a fabricated network percentage.
 
 ## Sources and technical accuracy
 
-Research reviewed **20 September 2026**. The primary numerical reference is the [official H2D technical data sheet](https://store.bblcdn.com/4731f4c55a/e8f62a86f5f24c42a764d3d528303526/TDS.pdf), linked from the [official H2D product page](https://eu.store.bambulab.com/products/h2d). Other primary references include:
+Specifications reviewed **20 September 2026**; the model's appearance was compared with official photographs on **28 December 2026**. The primary numerical reference is the [official H2D technical data sheet](https://store.bblcdn.com/4731f4c55a/e8f62a86f5f24c42a764d3d528303526/TDS.pdf), linked from the [official H2D product page](https://eu.store.bambulab.com/products/h2d). Other primary references include:
 
+- [Introduction to the H2D, with labelled photographs](https://wiki.bambulab.com/en/h2/manual/h2d-intro)
 - [H2D maintenance](https://wiki.bambulab.com/en/h2/maintenance/period-maintenance)
 - [H2D hotend specifications](https://us.store.bambulab.com/products/bambu-hotend-h2d)
 - [Dual extruder service](https://wiki.bambulab.com/en/h2/maintenance/replace-dual-extruder-unit)
@@ -117,14 +126,14 @@ Thermal colors indicate functional zones and published maxima. Airflow paths ill
 
 ### 3D asset provenance
 
-All displayed meshes are original parametric reconstructions. Searches for complete H2D CAD located community exterior references but did not establish an openly licensed complete internal assembly. No downloaded third-party CAD, proprietary engineering files or product images are redistributed. Reference imagery was used only to understand overall proportions and features.
+All displayed meshes are original parametric reconstructions. Searches for complete H2D CAD located community exterior references but did not establish an openly licensed complete internal assembly. No downloaded third-party CAD, proprietary engineering files or product images are redistributed. Reference photographs were used only to understand proportions, placement and finishes; none are included.
 
 Use **Viewer settings → Export reconstructed GLB** to download an assembled reusable model. Component node names, accuracy classifications and source IDs remain in GLTF extras. The interface uses 100 mm per scene unit; the exported root converts those units to meters. Geometry stays editable in `models.ts`.
 
 ## Extend or correct the model
 
-1. Add a `Part` record to `src/data/components.ts` with a stable ID, category, location, source IDs, accuracy label, local origin and explosion vector. Set `stage` to determine when it begins separating.
-2. Implement its geometry in `buildPart()` in `src/scene/models.ts`. Shapes are centered on the record's origin; positions are `[x, y, z]`, with Y up and positive Z at the printer front. Avoid undocumented numeric precision.
+1. Add a `Part` record to `src/data/components.ts` with a stable ID, category, location, source IDs, accuracy label, local origin and explosion vector. Set `stage` and `stageEnd` to determine when it separates; `hinge` makes a panel swing instead of slide.
+2. Implement its geometry as an entry in `builders` in `src/scene/models.ts`, using the `Kit` helpers. Shapes are centered on the record's origin; positions are `[x, y, z]`, with Y up and positive Z at the printer front. Avoid undocumented numeric precision.
 3. Add new verified facts to `specifications.ts`. Each must reference an entry in `sources.ts`. Add a note when a number is a test-condition-dependent limit, a regional rating, or an accessory feature.
 4. Link related part IDs and documented maintenance fields. Leave unknown dimensions, intervals and difficulty ratings absent rather than guessing.
 5. If authorized CAD becomes available, import a GLB and preserve the stable component node IDs. Align its coordinate system and origins with the part records, retain its license/provenance, and only upgrade accuracy classifications supported by the new evidence.
@@ -138,7 +147,7 @@ npm test
 
 Tests launch installed Google Chrome through Playwright against the production preview. They cover all modes, camera presets, clipping controls, part search and sources, isolate/restore, maintenance empty states, specs search, documentation, mobile drawer/sheet behavior, reduced motion, help focus and binary GLB structure/provenance. Screenshots and downloads go to ignored `work/`; failure traces go to ignored `test-results/`. Vite does not watch these directories, avoiding locked download issues on Windows.
 
-The suite contains 18 browser tests and three path validation tests, including all six tour steps, Back / Finish / Escape, focus restoration, mobile layout, rendering quality, gallery selection, layer visibility, print cameras, scrubbing, restart and completion. Navigation checks verify uninterrupted printing during orbit, pan, wheel zoom, touch drag and pinch, while intentional part clicks remain selectable. Path checks cover every study's layers, bed bounds, continuity, feature counts, travel moves and nozzle/deposition alignment. Mobile checks use desktop Chrome emulation, not a physical phone or mobile GPU.
+The suite contains 22 browser tests and three path validation tests, including all six tour steps, Back / Finish / Escape, focus restoration, mobile layout, rendering quality, gallery selection, layer visibility, print cameras, scrubbing, restart and completion. Navigation checks verify uninterrupted printing during orbit, pan, wheel zoom, touch drag and pinch, while intentional part clicks remain selectable. Path checks cover every study's layers, bed bounds, continuity, feature counts, travel moves and nozzle/deposition alignment. Mobile checks use desktop Chrome emulation, not a physical phone or mobile GPU.
 
 To test a published origin, set `TEST_BASE_URL` to the exhibit URL. The tests use the supplied base URL without launching a local preview.
 

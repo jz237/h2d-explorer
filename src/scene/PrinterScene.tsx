@@ -1,22 +1,35 @@
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState } from "react";
 import {
   Canvas,
   useFrame,
   useThree,
   type ThreeEvent,
 } from "@react-three/fiber";
-import { Grid, Html, Line } from "@react-three/drei";
+import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 import { parts, type Part } from "../data/components";
 import { buildPart } from "./models";
-import { explodedPosition } from "./explosionTransforms";
+import { explodedPosition, explodedSwing } from "./explosionTransforms";
 import { CameraRig } from "./CameraRig";
+import { acceleratedRaycast, MeshBVH } from "three-mesh-bvh";
+import { Studio } from "./Studio";
+import { Guides } from "./Guides";
 import { LabelLayout } from "./LabelLayout";
 import type { ViewerState } from "./types";
 import { PrintDemo } from "./PrintDemo";
 import { samplePattern } from "./printPatterns";
 import { getPrintInfo, type PrintModel } from "../data/printGallery";
 
+// Only High quality pays for the ambient-occlusion code.
+const Effects = lazy(() => import("./Effects"));
+/** Without a GPU the full pipeline is unusable, so start on Balanced. */
+function softwareRenderer() {
+  const gl = document.createElement("canvas").getContext("webgl2");
+  const info = gl?.getExtension("WEBGL_debug_renderer_info");
+  const name = info ? String(gl!.getParameter(info.UNMASKED_RENDERER_WEBGL)) : "";
+  gl?.getExtension("WEBGL_lose_context")?.loseContext();
+  return /swiftshader|llvmpipe|software/i.test(name);
+}
 const toolIds = new Set([
   "carriage",
   "tool-cover",
@@ -100,8 +113,8 @@ function Flow({
               [-1.9, 2.9, 0.2],
               [-0.8, 2.9, 0.2],
               [0.4, 2.7, 0.2],
-              [1.9, 3.3, -0.9],
-              [2.8, 3.5, -1.9],
+              [1.15, 3.0, -1.6],
+              [1.1, 3.05, -3.1],
             ],
             [
               [-1.9, 2.7, -1.5],
@@ -114,9 +127,13 @@ function Flow({
         : [
             [
               [state.nozzle === "Left" ? -1.5 : 1.5, 7.5, -0.1],
-              [1.2, 6.5, -2.3],
-              [0.9, 6.3, -1.4],
-              [state.nozzle === "Left" ? -0.24 : 0.24, 5.1, 0.52],
+              [-1.6, 6.5, -2.85],
+              [-1.5, state.nozzle === "Left" ? 5.89 : 5.55, -2.45],
+              [-0.4, state.nozzle === "Left" ? 5.89 : 5.55, -2.15],
+              [0.95, 5.75, -1.35],
+              [0.98, 5.78, -0.3],
+              [state.nozzle === "Left" ? -0.29 : 0.29, 5.5, 0.52],
+              [state.nozzle === "Left" ? -0.24 : 0.24, 4.6, 0.6],
               [state.nozzle === "Left" ? -0.24 : 0.24, 3.7, 0.65],
             ],
           ]
@@ -182,8 +199,10 @@ function AssemblyPart({
   time,
   clipping,
   showLabel,
+  blocking,
 }: {
   part: Part;
+  blocking: boolean;
   state: ViewerState;
   onSelect: (id: string) => void;
   time: React.RefObject<number>;
@@ -213,28 +232,41 @@ function AssemblyPart({
       const mat = o.material as
         THREE.MeshStandardMaterial | THREE.MeshBasicMaterial;
       mat.clippingPlanes = clipping;
+      // A cutaway should reveal the inside faces of shells, not empty space.
+      mat.side = clipping.length ? THREE.DoubleSide : THREE.FrontSide;
       const ghost =
         state.ghost.includes(part.id) ||
+        (blocking && !isSelected) ||
+        // The front corner screw stands right in the print close-ups.
+        (part.id === "z-rods" &&
+          state.mode === "Print demo" &&
+          state.printCamera !== "Overview") ||
         (!emphasis && active) ||
         (part.id === "tool-cover" &&
           (active ||
             Boolean(state.selected && state.selected !== "tool-cover")));
-      mat.opacity = ghost ? 0.09 : o.userData.baseOpacity;
-      mat.transparent = mat.opacity < 1;
-      mat.depthWrite = mat.opacity >= 1;
+      const clear = o.userData.baseTransparent as boolean;
+      mat.opacity = ghost ? (clear ? 0.03 : 0.055) : o.userData.baseOpacity;
+      mat.transparent = ghost || clear;
+      mat.depthWrite = !ghost && !clear;
+      // Ghosted parts neither cast shadows nor block picking what they cover.
+      o.castShadow = !ghost && !clear;
+      o.raycast = ghost ? () => {} : acceleratedRaycast;
       mat.needsUpdate = true;
-      if (!(mat instanceof THREE.MeshStandardMaterial)) {
-        mat.transparent = true;
-        mat.depthWrite = false;
-        return;
-      }
+      if (!(mat instanceof THREE.MeshStandardMaterial)) return;
       mat.color.copy(o.userData.baseColor);
-      mat.emissive.set("#000000");
-      mat.emissiveIntensity = 0;
+      const lit = o.userData.baseEmissiveIntensity > 0 &&
+        (o.userData.baseEmissive as THREE.Color).getHex() !== 0;
+      mat.emissive.copy(o.userData.baseEmissive);
+      mat.emissiveIntensity = ghost && lit ? 0.1 : o.userData.baseEmissiveIntensity;
+      if (lit) return;
       if (isSelected || hovered) {
-        mat.emissive.set("#91c66e");
-        mat.emissiveIntensity = isSelected ? 0.22 : 0.12;
-      } else if (state.selected && !ghost) mat.color.multiplyScalar(0.6);
+        // Scaled by the finish so black plastic does not turn green.
+        const { r, g, b } = o.userData.baseColor as THREE.Color;
+        mat.emissive.set("#a6e07c");
+        mat.emissiveIntensity =
+          (isSelected ? 0.03 : 0.035) * Math.min(1, 0.2 + (r + g + b) * 2);
+      } else if (state.selected && !ghost) mat.color.multiplyScalar(0.62);
       if (state.mode === "Heat map" && emphasis) {
         const c = part.id.includes("hotend")
           ? "#ff7448"
@@ -243,10 +275,10 @@ function AssemblyPart({
             : "#d2c873";
         mat.color.set(c);
         mat.emissive.set(c);
-        mat.emissiveIntensity = 0.25;
-      } else if (active && emphasis && !isSelected) {
-        mat.emissive.set(state.mode === "Electronics" ? "#73b8bd" : "#86aa66");
-        mat.emissiveIntensity = 0.13;
+        mat.emissiveIntensity = 0.2;
+      } else if (state.mode === "Electronics" && emphasis && !isSelected) {
+        mat.emissive.set("#73b8bd");
+        mat.emissiveIntensity = 0.02;
       }
       mat.needsUpdate = true;
     });
@@ -255,8 +287,10 @@ function AssemblyPart({
     model,
     clipping,
     state.mode,
+    state.printCamera,
     state.ghost,
     state.selected,
+    blocking,
     emphasis,
     active,
     hovered,
@@ -269,14 +303,30 @@ function AssemblyPart({
       model.traverse((o) => {
         if (o instanceof THREE.Mesh) {
           o.geometry.dispose();
-          const mat = o.material as THREE.MeshStandardMaterial;
-          mat.map?.dispose();
-          mat.dispose();
+          // Textures are shared between parts, so only the material goes.
+          (o.material as THREE.Material).dispose();
         }
       });
     },
     [model],
   );
+  useEffect(() => {
+    // Pointer picking walks a tree instead of every triangle. Built after the
+    // first frames so it never delays the model appearing.
+    const timer = setTimeout(
+      () =>
+        model.traverse((o) => {
+          if (
+            o instanceof THREE.Mesh &&
+            o.name !== "flexible-feed-tube" &&
+            o.geometry.attributes.position.count > 600
+          )
+            o.geometry.boundsTree = new MeshBVH(o.geometry);
+        }),
+      400 + parts.indexOf(part) * 25,
+    );
+    return () => clearTimeout(timer);
+  }, [model, part]);
   useFrame((_, dt) => {
     if (!group.current || hidden) return;
     const pos = explodedPosition(part, state.explosion);
@@ -308,6 +358,13 @@ function AssemblyPart({
         ? 1
         : 1 - Math.exp(-dt * 9),
     );
+    if (part.hinge) {
+      const swing = explodedSwing(part, state.explosion),
+        turn = swing - group.current.rotation.y;
+      group.current.rotation.y +=
+        turn * (state.reducedMotion ? 1 : 1 - Math.exp(-dt * 9));
+      if (Math.abs(turn) > 0.001) invalidate();
+    }
     if (group.current.position.distanceTo(dest) > 0.001) invalidate();
     if (part.id === "ptfe") {
       const following = demo && state.explosion < 0.02;
@@ -326,10 +383,11 @@ function AssemblyPart({
         const rest = o.userData.restPositions as Float32Array;
         const attribute = o.geometry.attributes
           .position as THREE.BufferAttribute;
-        // TubeGeometry emits 41 rings of 8 vertices. Keep the rear end fixed;
+        const { ring, rings } = o.userData as { ring: number; rings: number };
+        // Vertices run ring by ring along the tube. Keep the rear end fixed;
         // smoothly distribute the carriage displacement toward the free end.
         for (let i = 0; i < attribute.count; i++) {
-          const t = Math.floor(i / 8) / 40;
+          const t = Math.floor(i / ring) / rings;
           const w = t * t * (3 - 2 * t);
           attribute.setXYZ(
             i,
@@ -391,14 +449,20 @@ function World({
   onSelect,
   onReady,
   balanced,
+  lite,
   onPrintProgress,
+  onSlow,
 }: {
   state: ViewerState;
   onSelect: (id: string) => void;
   onReady: () => void;
   balanced: boolean;
+  lite: boolean;
   onPrintProgress: (progress: number) => void;
+  onSlow: () => void;
 }) {
+  const [blockers, setBlockers] = useState<string[]>([]);
+  const pace = useRef({ frames: 0, total: 0 });
   const time = useRef(0);
   const printDuration = getPrintInfo(state.printModel).duration;
   const lastPrintProgress = useRef(-1);
@@ -425,6 +489,14 @@ function World({
     onReady();
   }, [gl, onReady]);
   useFrame((_, dt) => {
+    // Sustained slow frames during playback: Auto quality steps down.
+    if (state.running && !balanced && dt < 0.5) {
+      pace.current.total += dt;
+      if (++pace.current.frames === 60) {
+        if (pace.current.total / 60 > 0.034) onSlow();
+        pace.current = { frames: 0, total: 0 };
+      }
+    }
     if (state.running && !state.reducedMotion) {
       time.current += Math.min(dt, 0.05) * state.speed;
       if (state.mode === "Print demo")
@@ -462,7 +534,10 @@ function World({
     invalidate,
   ]);
   const modeLabels: Partial<Record<ViewerState["mode"], string[]>> = {
-    Standard: ["display", "door", "plate"],
+    Standard:
+      state.view === "Rear"
+        ? ["rear-panel", "exhaust"]
+        : ["display", "door", "plate"],
     "Dual nozzle": ["extruders", "hotend-left", "hotend-right", "lift"],
     "Print demo": ["carriage", "plate"],
     Filament: ["ams", "ptfe", "extruders", "hotend-left"],
@@ -483,23 +558,26 @@ function World({
           .map((p) => p.id));
   return (
     <>
-      <color attach="background" args={["#151b19"]} />
-      <fog attach="fog" args={["#151b19", 27, 65]} />
-      <ambientLight intensity={1.1} />
-      <hemisphereLight args={["#f4fff2", "#31443c", 1.6]} />
-      <directionalLight
-        key={balanced ? "balanced-shadow" : "high-shadow"}
-        position={[7, 12, 8]}
-        intensity={3.2}
-        castShadow
-        shadow-mapSize={balanced ? [512, 512] : [1024, 1024]}
-        shadow-camera-left={-12}
-        shadow-camera-right={12}
-        shadow-camera-top={14}
-        shadow-camera-bottom={-10}
+      <Studio
+        backdrop={state.backdrop}
+        high={!balanced}
+        shadows={!lite}
+        wide={state.explosion > 0.02}
       />
-      <directionalLight position={[-8, 7, 0]} intensity={2.5} color="#d6e8ea" />
-      <directionalLight position={[2, 8, -8]} intensity={2.4} color="#b7cdac" />
+      {/* Chamber lighting strip */}
+      <pointLight
+        position={[0, 5.45, 1.7]}
+        intensity={7}
+        distance={7}
+        decay={1.6}
+        color="#f3f7ff"
+      />
+      {state.guides && state.explosion > 0.02 && <Guides state={state} />}
+      {!balanced && (
+        <Suspense fallback={null}>
+          <Effects />
+        </Suspense>
+      )}
       <group>
         {parts.map((part) => (
           <AssemblyPart
@@ -509,31 +587,11 @@ function World({
             onSelect={onSelect}
             time={time}
             clipping={clipping}
+            blocking={blockers.includes(part.id)}
             showLabel={state.labels && labels.includes(part.id)}
           />
         ))}
       </group>
-      <Grid
-        position={[0, -0.13, 0]}
-        args={[60, 60]}
-        cellSize={1}
-        cellThickness={0.5}
-        cellColor="#2e3a34"
-        sectionSize={5}
-        sectionThickness={0.8}
-        sectionColor="#3e5146"
-        fadeDistance={30}
-        fadeStrength={1.8}
-        infiniteGrid
-      />
-      <mesh
-        rotation={[-Math.PI / 2, 0, 0]}
-        position={[0, -0.15, 0]}
-        receiveShadow
-      >
-        <planeGeometry args={[100, 100]} />
-        <shadowMaterial transparent opacity={0.25} />
-      </mesh>
       {(state.mode === "Filament" || state.mode === "Airflow") && (
         <Flow state={state} time={time} />
       )}
@@ -544,12 +602,12 @@ function World({
         <group position={[0, 1.99, 0]}>
           <mesh position={[0, 0.68, 0]}>
             <boxGeometry args={[1.75, 0.16, 0.7]} />
-            <meshStandardMaterial color="#a5d67d" />
+            <meshStandardMaterial color="#7fc25c" roughness={0.42} />
           </mesh>
           {[-0.7, 0.7].map((x) => (
             <mesh key={x} position={[x, 0.28, 0]}>
               <boxGeometry args={[0.22, 0.7, 0.7]} />
-              <meshStandardMaterial color="#a5d67d" />
+              <meshStandardMaterial color="#7fc25c" roughness={0.42} />
             </mesh>
           ))}
           {Array.from({ length: 7 }, (_, i) => (
@@ -564,7 +622,7 @@ function World({
           ))}
         </group>
       )}
-      <CameraRig state={state} time={time} />
+      <CameraRig state={state} time={time} onBlockers={setBlockers} />
       <LabelLayout />
     </>
   );
@@ -596,8 +654,13 @@ export default function PrinterScene({
     media.addEventListener("change", change);
     return () => media.removeEventListener("change", change);
   }, []);
+  const [software] = useState(softwareRenderer);
+  const [slow, setSlow] = useState(software);
   const balanced =
-    state.quality === "Balanced" || (state.quality === "Auto" && narrow);
+    state.quality === "Balanced" ||
+    (state.quality === "Auto" && (narrow || slow));
+  // With no GPU at all, a steady picture matters more than shadows.
+  const lite = software && state.quality === "Auto";
   return (
     <Canvas
       onPointerDownCapture={(event) => {
@@ -633,11 +696,17 @@ export default function PrinterScene({
       }}
       shadows={{ type: THREE.PCFShadowMap }}
       frameloop="demand"
-      dpr={balanced ? 1 : Math.min(window.devicePixelRatio, 1.5)}
+      dpr={lite ? 0.8 : balanced ? 1 : Math.min(window.devicePixelRatio, 2)}
+      onCreated={({ gl }) => {
+        // Reading shader logs back stalls the first frame while drivers link.
+        gl.debug.checkShaderErrors = import.meta.env.DEV;
+      }}
       camera={{ position: [10, 8, 13], fov: 38, near: 0.05, far: 100 }}
       gl={{
-        antialias: true,
+        antialias: !lite,
         alpha: false,
+        toneMapping: THREE.NeutralToneMapping,
+        toneMappingExposure: 1.05,
         powerPreference: "high-performance",
       }}
       fallback={
@@ -657,6 +726,8 @@ export default function PrinterScene({
         }}
         onReady={onReady}
         balanced={balanced}
+        lite={lite}
+        onSlow={() => setSlow(true)}
         onPrintProgress={onPrintProgress}
       />
     </Canvas>

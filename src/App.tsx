@@ -47,6 +47,7 @@ import { specifications } from "./data/specifications";
 import { systemGuides } from "./data/systemGuides";
 import { accuracyNotice, sources } from "./data/sources";
 import {
+  backdropNames,
   initialViewer,
   modes,
   views,
@@ -194,6 +195,8 @@ export default function App() {
         ...saved,
         reducedMotion: s.reducedMotion,
         quality: s.quality,
+        backdrop: s.backdrop,
+        guides: s.guides,
         running: saved.running && !s.reducedMotion,
         cameraKey: s.cameraKey + 1,
       }));
@@ -271,6 +274,8 @@ export default function App() {
       ...initialViewer,
       reducedMotion: s.reducedMotion,
       quality: s.quality,
+      backdrop: s.backdrop,
+      guides: s.guides,
       cameraKey: s.cameraKey + 1,
     }));
     setSearch("");
@@ -736,7 +741,9 @@ export default function App() {
             ref={viewerRef}
             aria-label="Interactive 3D workspace"
           >
-            <div className="scene-area">
+            <div
+              className={`scene-area backdrop-${state.backdrop.toLowerCase()}`}
+            >
               <div className="scene-heading">
                 <div className="eyebrow">
                   <span className="status-dot" />
@@ -898,9 +905,33 @@ export default function App() {
                     </select>
                   </label>
                   <small className="quality-help">
-                    Auto uses Balanced on small screens. Balanced reduces pixel
-                    density and shadows.
+                    High adds contact shading, sharper shadows and full pixel
+                    density. Auto uses Balanced on small or slow devices.
                   </small>
+                  <label>
+                    Studio backdrop
+                    <select
+                      aria-label="Studio backdrop"
+                      value={state.backdrop}
+                      onChange={(e) =>
+                        update({
+                          backdrop: e.target.value as ViewerState["backdrop"],
+                        })
+                      }
+                    >
+                      {backdropNames.map((x) => (
+                        <option key={x}>{x}</option>
+                      ))}
+                    </select>
+                  </label>
+                  <label className="check-row">
+                    <input
+                      type="checkbox"
+                      checked={state.guides}
+                      onChange={(e) => update({ guides: e.target.checked })}
+                    />
+                    Assembly guide lines
+                  </label>
                   <label>
                     Section plane
                     <select
@@ -1130,6 +1161,12 @@ export default function App() {
                       explosion: Number(e.target.value) / 100,
                       running: false,
                       mode: "Exploded",
+                      // Pull back once when separation starts; later slider
+                      // moves leave the visitor's own view alone.
+                      cameraKey:
+                        state.mode === "Exploded"
+                          ? state.cameraKey
+                          : state.cameraKey + 1,
                     });
                   }}
                   style={
@@ -1170,7 +1207,12 @@ export default function App() {
                 aria-label="Reset explosion"
                 onClick={() => {
                   setAuto(false);
-                  update({ explosion: 0, mode: "Standard", running: false });
+                  update({
+                    explosion: 0,
+                    mode: "Standard",
+                    running: false,
+                    cameraKey: state.cameraKey + 1,
+                  });
                 }}
               >
                 <RotateCcw size={16} />

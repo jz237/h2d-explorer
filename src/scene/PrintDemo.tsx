@@ -174,8 +174,8 @@ export function PrintDemo({
           <meshStandardMaterial
             vertexColors
             clippingPlanes={clipping}
-            roughness={0.38}
-            metalness={0.22}
+            roughness={0.46}
+            metalness={0}
           />
         </mesh>
       ))}

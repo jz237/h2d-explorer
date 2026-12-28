@@ -160,6 +160,9 @@ export function PrintControls({
           step="1"
           value={progress}
           aria-label="Print progress"
+          style={
+            { "--range-progress": `${progress}%` } as React.CSSProperties
+          }
           onChange={(e) => onSeek(Number(e.target.value))}
         />
         <button className="print-finish" onClick={() => onSeek(100)}>

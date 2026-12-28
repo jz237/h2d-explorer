@@ -2622,3 +2622,53 @@ select {
     scroll-behavior: auto !important;
   }
 }
+
+/* Keep overlay text readable when a close-up fills the viewer. */
+.scene-area::before {
+  content: "";
+  position: absolute;
+  inset: 0 45% 62% 0;
+  z-index: 1;
+  pointer-events: none;
+  background: radial-gradient(
+    ellipse at 0 0,
+    rgb(22 24 25 / 78%),
+    rgb(22 24 25 / 0%) 72%
+  );
+}
+.scene-heading p,
+.mode-note,
+.orbit-hint {
+  color: #b3bdb7;
+  text-shadow: 0 1px 3px #0009;
+}
+.backdrop-daylight::before {
+  background: radial-gradient(
+    ellipse at 0 0,
+    rgb(226 230 232 / 85%),
+    rgb(226 230 232 / 0%) 72%
+  );
+}
+.backdrop-daylight .scene-heading h1,
+.backdrop-daylight .scene-heading .eyebrow {
+  color: #1c2320;
+}
+.backdrop-daylight .scene-heading h1 span {
+  color: #3a7a1d;
+}
+.backdrop-daylight .scene-heading p,
+.backdrop-daylight .mode-note,
+.backdrop-daylight .orbit-hint {
+  color: #46504a;
+  text-shadow: none;
+}
+.backdrop-daylight .scene-heading .status-dot {
+  background: #3a7a1d;
+}
+.backdrop-daylight .axis-key,
+.backdrop-daylight .axis-key span {
+  color: #2f3834;
+}
+.backdrop-daylight .scene-top-right > .icon-button {
+  color: #2f3834;
+}

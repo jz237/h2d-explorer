@@ -34,6 +34,11 @@ export const sources = {
     url: "https://us.store.bambulab.com/products/bambu-hotend-h2d",
     kind: "Official replacement part",
   },
+  intro: {
+    title: "Introduction to the H2D: labelled photographs",
+    url: "https://wiki.bambulab.com/en/h2/manual/h2d-intro",
+    kind: "Official Wiki",
+  },
   replaceHotend: {
     title: "Replace the H2D hotend",
     url: "https://wiki.bambulab.com/en/h2/maintenance/replace-hotend",

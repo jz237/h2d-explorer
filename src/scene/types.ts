@@ -23,14 +23,19 @@ export const views = [
   "Interior",
 ] as const;
 export type View = (typeof views)[number];
+export const backdropNames = ["Graphite", "Daylight"] as const;
+export type Backdrop = (typeof backdropNames)[number];
+export const qualities = ["Auto", "Balanced", "High"] as const;
 export interface ViewerState {
+  backdrop: Backdrop;
+  guides: boolean;
   printModel: PrintModel;
   printLayers: PrintKind[];
   printCamera: PrintCamera;
   printSeek: number;
   printKey: number;
   tourFocus: string[];
-  quality: "Auto" | "Balanced" | "High";
+  quality: (typeof qualities)[number];
   explosion: number;
   mode: Mode;
   selected: string | null;
@@ -49,6 +54,8 @@ export interface ViewerState {
   nozzle: "Left" | "Right";
   reducedMotion: boolean;
 }
+// `?quality=high` lets a link or a test choose the renderer up front.
+const asked = new URLSearchParams(location.search).get("quality")?.toLowerCase();
 export const initialViewer: ViewerState = {
   printModel: "lantern",
   printLayers: ["walls", "infill", "supports"],
@@ -56,7 +63,9 @@ export const initialViewer: ViewerState = {
   printSeek: 0,
   printKey: 0,
   tourFocus: [],
-  quality: "Auto",
+  quality: qualities.find((q) => q.toLowerCase() === asked) ?? "Auto",
+  backdrop: "Graphite",
+  guides: true,
   explosion: 0,
   mode: "Standard",
   selected: null,

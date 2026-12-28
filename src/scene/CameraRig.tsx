@@ -1,16 +1,70 @@
 import { useEffect, useRef } from "react";
 import { useFrame, useThree } from "@react-three/fiber";
 import { OrbitControls } from "@react-three/drei";
-import { Vector3 } from "three";
+import { Box3, Mesh, Raycaster, Vector3, type Intersection, type Scene } from "three";
+import { acceleratedRaycast } from "three-mesh-bvh";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
-import { byId } from "../data/components";
+import { byId, parts } from "../data/components";
 import { explodedPosition } from "./explosionTransforms";
 import type { ViewerState } from "./types";
 import { samplePattern, getPrintPattern, NOZZLE_Y } from "./printPatterns";
+const facing: Record<string, [number, number, number]> = {
+  "rear-panel": [-0.5, 0.3, -0.9],
+  buffer: [0.35, 0.5, 0.85],
+  "left-panel": [-0.9, 0.3, 0.45],
+  "right-panel": [0.9, 0.3, 0.45],
+  exhaust: [0.35, 0.3, -0.9],
+  "tool-fans": [0.4, 0.35, -0.9],
+  chute: [-0.4, 0.3, -0.9],
+  "aux-fan": [0.9, 0.3, 0.45],
+  "chamber-heater": [0.9, 0.3, 0.45],
+  filter: [-0.45, 0.35, 0.85],
+  top: [0.4, 0.9, 0.7],
+  bed: [0.4, 0.55, 0.8],
+};
+/** Parts standing between the new viewpoint and the selected assembly. */
+function findBlockers(scene: Scene, eye: Vector3, box: Box3, selected: string) {
+  const ray = new Raycaster(),
+    center = box.getCenter(new Vector3()),
+    half = box.getSize(new Vector3()).multiplyScalar(0.38),
+    found = new Set<string>();
+  for (const [a, b, c] of [
+    [0, 0, 0],
+    [1, 1, 1],
+    [-1, 1, 1],
+    [1, -1, 1],
+    [-1, -1, 1],
+    [1, 1, -1],
+    [-1, 1, -1],
+    [1, -1, -1],
+    [-1, -1, -1],
+  ]) {
+    const to = center.clone().add(new Vector3(a, b, c).multiply(half)),
+      direction = to.sub(eye);
+    ray.far = direction.length() * 0.98;
+    ray.set(eye, direction.normalize());
+    // Only what stands in front of the assembly, never what it contains.
+    const entry = ray.ray.intersectBox(box, new Vector3());
+    if (entry) ray.far = entry.distanceTo(eye) * 0.99;
+    for (const part of parts) {
+      if (part.id === selected || found.has(part.id)) continue;
+      const hits: Intersection[] = [];
+      // Ghosted parts opt out of normal picking, so test the triangles directly.
+      scene.getObjectByName(part.id)?.traverse((o) => {
+        if (o instanceof Mesh && !hits.length)
+          acceleratedRaycast.call(o, ray, hits);
+      });
+      if (hits.length) found.add(part.id);
+    }
+  }
+  return [...found];
+}
 export function CameraRig({
   state,
   time,
+  onBlockers,
 }: {
+  onBlockers: (ids: string[]) => void;
   state: ViewerState;
   time: React.RefObject<number>;
 }) {
@@ -18,9 +72,14 @@ export function CameraRig({
   const goal = useRef<{ eye: Vector3; target: Vector3 } | null>(null);
   const { camera, scene, invalidate, size } = useThree();
   useEffect(() => {
-    const zoom = state.mode === "Exploded" ? 1.52 : state.showAMS ? 1.2 : 1;
+    const zoom = state.mode === "Exploded" ? 1.56 : state.showAMS ? 1.2 : 1;
     const scale = (size.width < 650 ? 1.36 : 1) * zoom;
-    let target = new Vector3(0, state.showAMS ? 4 : 3.1, 0);
+    let blockers: string[] = [];
+    let target = new Vector3(
+      0,
+      state.mode === "Exploded" ? 5.2 : state.showAMS ? 4 : 3.1,
+      state.mode === "Exploded" ? 0.8 : 0,
+    );
     const positions = {
       Perspective: [10, 8.1, 13],
       Front: [0, 3.3, 16],
@@ -49,17 +108,27 @@ export function CameraRig({
       const p = byId[state.selected];
       target = new Vector3(...explodedPosition(p, state.explosion));
       const model = scene.getObjectByName(p.id);
+      let radius = 1.4,
+        bounds: Box3 | null = null;
       if (model) {
         scene.updateMatrixWorld(true);
-        model.getWorldPosition(target);
+        const box = new Box3().setFromObject(model);
+        box.getCenter(target);
+        bounds = box;
+        radius = box.getSize(new Vector3()).length() / 2;
       }
+      // Fit the assembly, and look at the side that carries its detail.
+      const aspect = size.width / size.height;
+      const distance =
+        Math.min(17, Math.max(1.7, radius * 3.3)) * Math.max(1, 0.95 / aspect);
       eye = target
         .clone()
         .add(
-          new Vector3(3, 2.1, 5.3).multiplyScalar(
-            p.id === "frame" ? 2.2 : p.id === "ams" ? 1.8 : 1,
-          ),
+          new Vector3(...(facing[p.id] ?? [0.48, 0.36, 0.86]))
+            .normalize()
+            .multiplyScalar(distance),
         );
+      if (bounds) blockers = findBlockers(scene, eye, bounds, p.id);
     }
     if (state.tourFocus.length && !state.selected) {
       const points = state.tourFocus.map(
@@ -107,6 +176,7 @@ export function CameraRig({
       eye = target.clone().add(offset.multiplyScalar(aspectScale));
     }
     goal.current = { eye, target };
+    onBlockers(blockers);
     invalidate();
     // Explosion framing is intentional only when the camera action changes, so sliders never fight user orbit.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -163,7 +233,7 @@ export function CameraRig({
       enableDamping
       dampingFactor={0.08}
       minDistance={1.1}
-      maxDistance={40}
+      maxDistance={46}
       maxPolarAngle={Math.PI * 0.97}
       onStart={() => {
         goal.current = null;

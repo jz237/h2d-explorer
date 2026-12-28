@@ -60,6 +60,8 @@ test("all gallery patterns have bounded, synchronized paths and separate feature
 test("gallery selection, feature toggles and finished inspection work for all models", async ({
   page,
 }) => {
+  // Four full models; software rendering needs more than the default limit.
+  test.slow();
   const errors: string[] = [];
   page.on("pageerror", (e) => errors.push(e.message));
   await page.goto("./");

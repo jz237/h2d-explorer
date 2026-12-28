@@ -1,6 +1,7 @@
 import { test, expect } from "@playwright/test";
 
 test("orbit, pan and zoom keep printing; an intentional part click still selects", async ({ page }) => {
+  test.slow(); // Dozens of pointer steps, each waiting for a CPU-drawn frame.
   await page.goto("./");
   await page.getByRole("toolbar").getByRole("button", { name: "Print demo", exact: true }).click();
   await expect(page.getByText("Constructing geometry and lighting…")).toHaveCount(0);

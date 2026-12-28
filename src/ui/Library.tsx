@@ -70,8 +70,9 @@ export function Library({
           guidance belongs to the official manual.
         </p>
         <p className="muted">
-          Sources reviewed {reviewed}. Regional variants and documentation can
-          change.
+          Sources reviewed {reviewed}. The model’s appearance was compared with
+          official photographs on 28 December 2026. Regional variants and
+          documentation can change.
         </p>
         <div className="source-catalog">
           {Object.entries(sources).map(([id, s]) => (

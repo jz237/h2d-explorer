@@ -4,7 +4,7 @@ export const systemGuides: Partial<
 > = {
   Exploded: {
     title: "Separate the systems",
-    body: "Enclosure panels move first. The gantry, extrusion paths, bed stack and rear modules separate along their assembly relationships. Drag the slider to study a transition.",
+    body: "The door swings open and the panels clear first. The gantry then lifts out, the bed stack spreads and the toolhead comes forward in layers. Dashed lines lead each part back to its place. Drag the slider to study a transition.",
   },
   Motion: {
     title: "XY above. Z below.",

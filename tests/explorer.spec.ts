@@ -389,3 +389,56 @@ test("reduced motion and help focus are respected", async ({ page }) => {
   await page.keyboard.press("Escape");
   await expect(page.getByRole("dialog")).not.toBeVisible();
 });
+test("studio backdrop, guide lines and High quality keep rendering", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  page.on("console", (m) => {
+    if (m.type() === "error" && !/net::/.test(m.text())) errors.push(m.text());
+  });
+  await page.goto("./?quality=high");
+  await page
+    .getByRole("button", { name: "Viewer settings and cross-section" })
+    .click();
+  await expect(
+    page.getByRole("combobox", { name: "Render quality" }),
+  ).toHaveValue("High");
+  await page.getByLabel("Studio backdrop").selectOption("Daylight");
+  await expect(page.locator(".scene-area")).toHaveClass(/backdrop-daylight/);
+  await page.getByLabel("Assembly guide lines").uncheck();
+  await page.getByRole("button", { name: "Close settings" }).click();
+  // Home keeps how the visitor likes to look at things.
+  await page.keyboard.press("h");
+  await expect(page.locator(".scene-area")).toHaveClass(/backdrop-daylight/);
+  await page.waitForTimeout(1200);
+  const brightness = await page
+    .locator("canvas")
+    .screenshot()
+    .then((png) =>
+      page.evaluate(async (data) => {
+        const image = new Image();
+        image.src = "data:image/png;base64," + data;
+        await image.decode();
+        const c = document.createElement("canvas");
+        c.width = c.height = 32;
+        const x = c.getContext("2d")!;
+        x.drawImage(image, 0, 0, 32, 32);
+        return x.getImageData(0, 0, 32, 32).data.reduce((a, b) => a + b, 0) / 4096;
+      }, png.toString("base64")),
+    );
+  expect(brightness).toBeGreaterThan(130);
+  expect(errors).toEqual([]);
+});
+test("separating by slider reframes once and reassembles", async ({ page }) => {
+  const slider = page.getByRole("slider", { name: "Explosion percentage" });
+  await slider.fill("60");
+  await expect(slider).toHaveValue("60");
+  await expect(
+    page
+      .getByRole("toolbar")
+      .getByRole("button", { name: "Exploded", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.getByRole("button", { name: "Reset explosion" }).click();
+  await expect(slider).toHaveValue("0");
+});
