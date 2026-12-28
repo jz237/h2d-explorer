@@ -34,13 +34,14 @@ The output is a static `dist/` folder. Relative asset paths allow deployment bel
 - **Graphite / Daylight** studio backdrops, and dashed assembly guide lines in the exploded view (Viewer settings).
 - Selecting a part frames it to its own size, from its detailed side, and ghosts only the parts standing in front of it. Ghosted parts cast no shadow and can be clicked through.
 - Staged **0–100% explosion**, auto explode, Home, camera reset and seven camera presets.
-- Ten visualization modes: Standard, Exploded, Motion, Filament, Heat map, Airflow, Electronics, Maintenance, Print demo and Dual nozzle.
+- Eleven visualization modes: Standard, Exploded, Toolhead (its own fifteen-part exploded view), Motion, Filament, Heat map, Airflow, Electronics, Maintenance, Print demo and Dual nozzle.
 - Left/right filament paths, moving XY gantry and Z bed, a growing layer example, and a simplified left-nozzle lift with a model/support-material specimen.
 - **Four-model print gallery:** lattice lantern, miniature castle, gear assembly and sculpted vase. Each has original layer paths; the nozzle follows exactly the paths used to reveal deposited geometry. Studies use 52–128 layers and 58–80 second teaching sequences. Scrub, pause, restart or jump to completion.
 - **Walls & infill:** independently show outer walls, amber infill, blue supports and magenta travel paths. The castle demonstrates support under its gate arch; the other studies have no support paths. Travel traces show completed moves on the current layer. Visibility does not recalculate paths or timing.
 - **Print cameras:** Printer overview, Follow nozzle, Focus on object and Inspect finished print. Tracking preserves the user's orbit offset. Finished inspection parks the print at the origin and hides the machine; restarting or scrubbing returns to object focus. Reduced motion also applies to these camera transitions.
 - Source-linked component information, **40 searchable specifications**, official maintenance filters, a documentation library and a full accuracy statement.
 - X/Y/Z clipping planes, label categories, screen-space label spacing, optional AMS 2 Pro, and GLB export.
+- A front door that opens and closes, and links to any view: `?mode=toolhead&part=extruders`. The address follows the current mode and part.
 - Responsive assembly drawer and inspector sheet, touch gestures, keyboard controls, focus styles and reduced-motion support.
 
 Mouse: drag to orbit; right-drag to pan; scroll to zoom. Touch: one finger rotates; pinch zooms; two fingers pan. Click or double-click a part to frame it. The tree provides keyboard-accessible equivalents to canvas selection.

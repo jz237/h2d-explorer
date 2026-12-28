@@ -21,6 +21,7 @@
   display: none;
 }
 .print-inspection .scene-left-tools > button[aria-label="Toggle labels"],
+.print-inspection .scene-left-tools > button[aria-label="Open the front door"],
 .print-inspection
   .scene-left-tools
   > button[aria-label="Viewer settings and cross-section"] {
@@ -1639,6 +1640,9 @@ select {
   grid-template-columns: 1fr 1fr;
   gap: 6px;
   margin: 19px 0 9px;
+}
+.inspector-actions > :last-child:nth-child(odd) {
+  grid-column: 1 / -1;
 }
 .secondary-button {
   display: flex;

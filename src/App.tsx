@@ -40,6 +40,10 @@ import {
   ScanLine,
   CircleDot,
   BookOpen,
+  DoorClosed,
+  DoorOpen,
+  Link2,
+  Puzzle,
   Check,
 } from "lucide-react";
 import { byId, categories, parts, type Category } from "./data/components";
@@ -54,6 +58,7 @@ import {
   type Mode,
   type ViewerState,
 } from "./scene/types";
+import { toolIds } from "./scene/explosionTransforms";
 import { Library } from "./ui/Library";
 import { SourceLink } from "./ui/SourceLink";
 import { PrintTour } from "./ui/PrintTour";
@@ -69,6 +74,7 @@ const PrinterScene = lazy(() => import("./scene/PrinterScene"));
 const modeIcons = [
   Box,
   Layers3,
+  Puzzle,
   Move3D,
   Cable,
   Thermometer,
@@ -81,6 +87,7 @@ const modeIcons = [
 function CopyNozzle({ size = 18 }: { size?: number }) {
   return <Layers3 size={size} />;
 }
+const slug = (mode: Mode) => mode.toLowerCase().replaceAll(" ", "-");
 type Page =
   "Explore" | "Specifications" | "Documentation" | "Sources & accuracy";
 class SceneError extends Component<
@@ -246,6 +253,10 @@ export default function App() {
     beforeTour.current = null;
     setState((s) => ({
       ...s,
+      // Anything off the carriage is not on show in the toolhead view.
+      ...(s.mode === "Toolhead" && !toolIds.has(id)
+        ? { mode: "Standard" as const, explosion: 0 }
+        : {}),
       tourFocus: [],
       selected: id,
       printCamera: "Overview",
@@ -300,7 +311,7 @@ export default function App() {
       isolate: [],
       hidden: [],
       ghost: [],
-      explosion: mode === "Exploded" ? 1 : 0,
+      explosion: mode === "Exploded" || mode === "Toolhead" ? 1 : 0,
       showAMS: mode === "Filament",
       running:
         !s.reducedMotion &&
@@ -366,6 +377,9 @@ export default function App() {
       }
       if (e.key.toLowerCase() === "l")
         setState((s) => ({ ...s, labels: !s.labels }));
+      if (e.key.toLowerCase() === "d")
+        setState((s) => ({ ...s, doorOpen: !s.doorOpen }));
+      if (e.key.toLowerCase() === "t") chooseMode("Toolhead");
       if (e.key.toLowerCase() === "e") chooseMode("Exploded");
       if (e.key.toLowerCase() === "h") home();
       if (e.key === "Escape") {
@@ -381,6 +395,32 @@ export default function App() {
     window.addEventListener("keydown", key);
     return () => window.removeEventListener("keydown", key);
   }, [chooseMode, update, closeTour]);
+  // Links such as ?mode=toolhead&part=extruders open on that view, and the
+  // address follows along so it can be copied at any time.
+  useEffect(() => {
+    const query = new URLSearchParams(location.search),
+      mode = modes.find((m) => slug(m) === query.get("mode")),
+      part = query.get("part");
+    if (mode) chooseMode(mode);
+    if (part && Object.hasOwn(byId, part)) select(part);
+  }, [chooseMode, select]);
+  useEffect(() => {
+    if (tourStep !== null) return;
+    const url = new URL(location.href),
+      put = (key: string, value: string | null) =>
+        value ? url.searchParams.set(key, value) : url.searchParams.delete(key);
+    put("mode", state.mode === "Standard" ? null : slug(state.mode));
+    put("part", state.selected);
+    if (url.href !== location.href) history.replaceState(null, "", url);
+  }, [state.mode, state.selected, tourStep]);
+  async function copyLink() {
+    try {
+      await navigator.clipboard.writeText(location.href);
+      setToast("Link to this view copied.");
+    } catch {
+      setToast("Copy the link from the address bar.");
+    }
+  }
   async function exportGLB() {
     setExporting(true);
     try {
@@ -868,6 +908,16 @@ export default function App() {
                   <Tag size={18} />
                 </button>
                 <button
+                  className={"icon-button " + (state.doorOpen ? "on" : "")}
+                  onClick={() => update({ doorOpen: !state.doorOpen })}
+                  aria-label="Open the front door"
+                  aria-pressed={state.doorOpen}
+                  disabled={state.mode === "Toolhead"}
+                  title={state.doorOpen ? "Close door (D)" : "Open door (D)"}
+                >
+                  {state.doorOpen ? <DoorOpen size={18} /> : <DoorClosed size={18} />}
+                </button>
+                <button
                   className={"icon-button " + (settings ? "on" : "")}
                   onClick={() => setSettings(!settings)}
                   aria-label="Viewer settings and cross-section"
@@ -1160,11 +1210,11 @@ export default function App() {
                     update({
                       explosion: Number(e.target.value) / 100,
                       running: false,
-                      mode: "Exploded",
+                      mode: state.mode === "Toolhead" ? "Toolhead" : "Exploded",
                       // Pull back once when separation starts; later slider
                       // moves leave the visitor's own view alone.
                       cameraKey:
-                        state.mode === "Exploded"
+                        state.mode === "Exploded" || state.mode === "Toolhead"
                           ? state.cameraKey
                           : state.cameraKey + 1,
                     });
@@ -1177,7 +1227,7 @@ export default function App() {
                 />
                 <div>
                   <button onClick={home}>ASSEMBLED</button>
-                  <button onClick={() => chooseMode("Exploded")}>
+                  <button onClick={() => chooseMode(state.mode === "Toolhead" ? "Toolhead" : "Exploded")}>
                     FULLY EXPLODED
                   </button>
                 </div>
@@ -1188,7 +1238,7 @@ export default function App() {
                   if (auto) setAuto(false);
                   else {
                     update({
-                      mode: "Exploded",
+                      mode: state.mode === "Toolhead" ? "Toolhead" : "Exploded",
                       explosion: 0,
                       running: false,
                       selected: null,
@@ -1306,6 +1356,10 @@ export default function App() {
                     </div>
                   )}
                   <div className="inspector-actions">
+                    <button className="secondary-button" onClick={copyLink}>
+                      <Link2 size={14} />
+                      Copy link
+                    </button>
                     <button
                       className="secondary-button"
                       onClick={() =>
@@ -1558,6 +1612,8 @@ export default function App() {
             ["/", "Find a component"],
             ["H", "Home / assembled"],
             ["E", "Exploded view"],
+            ["T", "Toolhead exploded view"],
+            ["D", "Open / close the front door"],
             ["L", "Toggle labels"],
             ["Esc", "Clear selection"],
             ["?", "This guide"],

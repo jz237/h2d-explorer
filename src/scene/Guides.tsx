@@ -1,24 +1,25 @@
 import { useEffect, useMemo } from "react";
 import * as THREE from "three";
 import { parts } from "../data/components";
-import { explodedPosition } from "./explosionTransforms";
+import { explodedPosition, toolIds } from "./explosionTransforms";
 import { backdrops } from "./Studio";
 import type { ViewerState } from "./types";
 
 /** Dashed assembly lines from each separated part back to where it belongs. */
 export function Guides({ state }: { state: ViewerState }) {
-  const { explosion, hidden, isolate, showAMS, selected } = state;
+  const { explosion, hidden, isolate, showAMS, selected, mode, doorOpen } = state;
   const geometry = useMemo(() => {
     const points: number[] = [];
     for (const part of parts) {
       if (
         hidden.includes(part.id) ||
+        (mode === "Toolhead" && !toolIds.has(part.id)) ||
         (part.id === "ams" && !showAMS) ||
         (isolate.length > 0 && !isolate.includes(part.id)) ||
         (selected && selected !== part.id)
       )
         continue;
-      const to = explodedPosition(part, explosion);
+      const to = explodedPosition(part, { explosion, mode, doorOpen });
       if (Math.hypot(...to.map((v, i) => v - part.position[i])) > 0.3)
         points.push(...part.position, ...to);
     }
@@ -33,7 +34,7 @@ export function Guides({ state }: { state: ViewerState }) {
       );
     g.setAttribute("lineDistance", new THREE.BufferAttribute(distances, 1));
     return g;
-  }, [explosion, hidden, isolate, showAMS, selected]);
+  }, [explosion, hidden, isolate, showAMS, selected, mode, doorOpen]);
   useEffect(() => () => geometry.dispose(), [geometry]);
   return (
     <lineSegments geometry={geometry} frustumCulled={false} raycast={() => null}>

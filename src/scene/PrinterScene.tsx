@@ -9,7 +9,8 @@ import { Html, Line } from "@react-three/drei";
 import * as THREE from "three";
 import { parts, type Part } from "../data/components";
 import { buildPart } from "./models";
-import { explodedPosition, explodedSwing } from "./explosionTransforms";
+import { explodedPosition, explodedSwing, toolIds } from "./explosionTransforms";
+import { chamber } from "./materials";
 import { CameraRig } from "./CameraRig";
 import { acceleratedRaycast, MeshBVH } from "three-mesh-bvh";
 import { Studio } from "./Studio";
@@ -30,23 +31,6 @@ function softwareRenderer() {
   gl?.getExtension("WEBGL_lose_context")?.loseContext();
   return /swiftshader|llvmpipe|software/i.test(name);
 }
-const toolIds = new Set([
-  "carriage",
-  "tool-cover",
-  "extruders",
-  "hotend-left",
-  "hotend-right",
-  "lift",
-  "heater",
-  "tool-fans",
-  "ducts",
-  "tool-pcb",
-  "filament-sensor",
-  "nozzle-camera",
-  "toolhead-camera",
-  "temperature-sensors",
-  "cutter",
-]);
 export function highlighted(p: Part, s: ViewerState) {
   if (s.tourFocus.length) return s.tourFocus.includes(p.id);
   switch (s.mode) {
@@ -215,6 +199,7 @@ function AssemblyPart({
   const [hovered, setHovered] = useState(false);
   const { invalidate } = useThree();
   const hidden =
+    (state.mode === "Toolhead" && !toolIds.has(part.id)) ||
     (state.mode === "Print demo" && state.printCamera === "Inspect") ||
     state.hidden.includes(part.id) ||
     (!state.showAMS && part.id === "ams") ||
@@ -225,7 +210,7 @@ function AssemblyPart({
   }, [state.cameraKey]);
   const emphasis = highlighted(part, state);
   const isSelected = state.selected === part.id;
-  const active = state.mode !== "Standard" && state.mode !== "Exploded";
+  const active = !["Standard", "Exploded", "Toolhead"].includes(state.mode);
   useEffect(() => {
     model.traverse((o) => {
       if (!(o instanceof THREE.Mesh)) return;
@@ -329,7 +314,7 @@ function AssemblyPart({
   }, [model, part]);
   useFrame((_, dt) => {
     if (!group.current || hidden) return;
-    const pos = explodedPosition(part, state.explosion);
+    const pos = explodedPosition(part, state);
     const demo = ["Motion", "Print demo", "Dual nozzle"].includes(state.mode);
     const m = motion(time.current, state.mode, state.nozzle, state.printModel);
     if (demo && state.explosion < 0.02) {
@@ -359,14 +344,14 @@ function AssemblyPart({
         : 1 - Math.exp(-dt * 9),
     );
     if (part.hinge) {
-      const swing = explodedSwing(part, state.explosion),
+      const swing = explodedSwing(part, state),
         turn = swing - group.current.rotation.y;
       group.current.rotation.y +=
         turn * (state.reducedMotion ? 1 : 1 - Math.exp(-dt * 9));
       if (Math.abs(turn) > 0.001) invalidate();
     }
     if (group.current.position.distanceTo(dest) > 0.001) invalidate();
-    if (part.id === "ptfe") {
+    if (part.id === "ptfe" || part.id === "harness") {
       const following = demo && state.explosion < 0.02;
       const x = following ? m.x : 0,
         z = following ? m.z : 0;
@@ -512,6 +497,13 @@ function World({
     }
   });
   useEffect(() => {
+    // Walls keep studio light out of the chamber only while they are there.
+    chamber.value =
+      state.mode === "Toolhead" || state.isolate.length
+        ? 0
+        : state.selected || !["Standard", "Exploded"].includes(state.mode)
+          ? 0.35
+          : Math.max(0, 1 - state.explosion * 3);
     invalidate();
   }, [state, invalidate]);
   useEffect(() => {
@@ -540,6 +532,7 @@ function World({
         : ["display", "door", "plate"],
     "Dual nozzle": ["extruders", "hotend-left", "hotend-right", "lift"],
     "Print demo": ["carriage", "plate"],
+    Toolhead: ["tool-cover", "ducts", "cutter", "hotend-right", "extruders", "heater", "carriage", "tool-pcb", "tool-fans"],
     Filament: ["ams", "ptfe", "extruders", "hotend-left"],
     Airflow: ["aux-fan", "ducts", "filter", "exhaust"],
   };
@@ -562,6 +555,7 @@ function World({
         backdrop={state.backdrop}
         high={!balanced}
         shadows={!lite}
+        grounded={state.mode !== "Toolhead" && !state.isolate.length && !(state.mode === "Print demo" && state.printCamera === "Inspect")}
         wide={state.explosion > 0.02}
       />
       {/* Chamber lighting strip */}
@@ -701,7 +695,7 @@ export default function PrinterScene({
         // Reading shader logs back stalls the first frame while drivers link.
         gl.debug.checkShaderErrors = import.meta.env.DEV;
       }}
-      camera={{ position: [10, 8, 13], fov: 38, near: 0.05, far: 100 }}
+      camera={{ position: [8, 7.2, 14.6], fov: 38, near: 0.05, far: 100 }}
       gl={{
         antialias: !lite,
         alpha: false,

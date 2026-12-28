@@ -238,6 +238,7 @@ test("all visualization modes render without runtime errors", async ({
   page.on("pageerror", (e) => errors.push(e.message));
   for (const name of [
     "Exploded",
+    "Toolhead",
     "Motion",
     "Filament",
     "Heat map",
@@ -441,4 +442,54 @@ test("separating by slider reframes once and reassembles", async ({ page }) => {
   ).toHaveAttribute("aria-pressed", "true");
   await page.getByRole("button", { name: "Reset explosion" }).click();
   await expect(slider).toHaveValue("0");
+});
+test("toolhead has its own exploded view and slider", async ({ page }) => {
+  const mode = (name: string) =>
+    page.getByRole("toolbar").getByRole("button", { name, exact: true });
+  const slider = page.getByRole("slider", { name: "Explosion percentage" });
+  await mode("Toolhead").click();
+  await expect(slider).toHaveValue("100");
+  await expect(page.getByText("Open up the toolhead")).toBeVisible();
+  await expect(page).toHaveURL(/mode=toolhead/);
+  // The slider closes the toolhead rather than switching to the whole printer.
+  await slider.fill("40");
+  await expect(mode("Toolhead")).toHaveAttribute("aria-pressed", "true");
+  // A part that is not on the carriage leaves for the assembled printer.
+  await page
+    .getByRole("textbox", { name: "Search components" })
+    .fill("build plate");
+  await page
+    .getByRole("button", { name: "Removable build plate", exact: true })
+    .click();
+  await expect(mode("Standard")).toHaveAttribute("aria-pressed", "true");
+  await expect(slider).toHaveValue("0");
+});
+test("front door opens from the button and the D key", async ({ page }) => {
+  const door = page.getByRole("button", { name: "Open the front door" });
+  await expect(door).toHaveAttribute("aria-pressed", "false");
+  await door.click();
+  await expect(door).toHaveAttribute("aria-pressed", "true");
+  await page.keyboard.press("d");
+  await expect(door).toHaveAttribute("aria-pressed", "false");
+});
+test("links open on a mode and part, and ignore unknown ones", async ({
+  page,
+}) => {
+  const errors: string[] = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  await page.goto("/?mode=toolhead&part=extruders");
+  await expect(
+    page.getByRole("heading", { name: "Dual extruder unit" }),
+  ).toBeVisible();
+  await expect(
+    page
+      .getByRole("toolbar")
+      .getByRole("button", { name: "Toolhead", exact: true }),
+  ).toHaveAttribute("aria-pressed", "true");
+  await page.goto("/?mode=nope&part=constructor");
+  await expect(
+    page.getByRole("heading", { name: "Meet the H2D." }),
+  ).toBeVisible();
+  await expect(page).not.toHaveURL(/mode=|part=/);
+  expect(errors).toEqual([]);
 });

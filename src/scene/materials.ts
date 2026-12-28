@@ -149,6 +149,33 @@ const perforation = () =>
     return tiling(canvas, true);
   });
 
+/** 1 when the enclosure is closed round the build chamber, 0 when it is not. */
+export const chamber = { value: 1 };
+/**
+ * Reflections come from one studio map, which knows nothing about walls. Hold
+ * them back inside the chamber, more so toward the rear, so it reads as an
+ * enclosed space lit by its own strip.
+ */
+function shadeChamber(shader: THREE.WebGLProgramParametersWithUniforms) {
+  shader.uniforms.chamber = chamber;
+  shader.vertexShader = shader.vertexShader
+    .replace("#include <common>", "#include <common>\nvarying vec3 vRoom;")
+    .replace("#include <project_vertex>", "#include <project_vertex>\nvRoom = (modelMatrix * vec4(transformed, 1.0)).xyz;");
+  shader.fragmentShader = shader.fragmentShader
+    .replace("#include <common>", "#include <common>\nvarying vec3 vRoom;\nuniform float chamber;")
+    .replace(
+      "#include <aomap_fragment>",
+      `#include <aomap_fragment>
+      vec3 q = abs(vRoom - vec3(0.0, 3.25, 0.0));
+      float room = (1.0 - smoothstep(2.32, 2.42, q.x)) * (1.0 - smoothstep(2.75, 2.93, q.y)) * (1.0 - smoothstep(2.38, 2.5, q.z));
+      float open = mix(0.34, 0.8, smoothstep(-2.4, 2.4, vRoom.z)) * mix(0.72, 1.0, smoothstep(0.5, 4.5, vRoom.y));
+      float hold = mix(1.0, open, room * chamber);
+      reflectedLight.indirectDiffuse *= hold;
+      reflectedLight.indirectSpecular *= hold;
+      reflectedLight.directDiffuse *= mix(1.0, hold, 0.5);`,
+    );
+}
+
 /** One-pixel stand-ins. See `uniform()` below. */
 const blank = (color: string) =>
   shared("blank" + color, () => {
@@ -168,6 +195,10 @@ export function uniform<T extends THREE.MeshStandardMaterial>(m: T): T {
   if (!m.normalMap) {
     m.normalMap = blank("#8080ff");
     m.normalScale.setScalar(0);
+  }
+  if (!m.onBeforeCompile.name) {
+    m.onBeforeCompile = shadeChamber;
+    m.customProgramCacheKey = () => "h2d-solid";
   }
   return m;
 }

@@ -41,7 +41,7 @@ function softboxes() {
   return scene;
 }
 
-export function Studio({ backdrop, high, wide, shadows }: { backdrop: Backdrop; high: boolean; wide: boolean; shadows: boolean }) {
+export function Studio({ backdrop, high, wide, shadows, grounded }: { backdrop: Backdrop; high: boolean; wide: boolean; shadows: boolean; grounded: boolean }) {
   const { gl, scene, invalidate } = useThree();
   const look = backdrops[backdrop];
   useEffect(() => {
@@ -76,14 +76,14 @@ export function Studio({ backdrop, high, wide, shadows }: { backdrop: Backdrop; 
   const floor = useMemo(
     () => ({
       pool: { value: new THREE.Color() },
-      grid: { value: new THREE.Color() },
+      contact: { value: 0 },
     }),
     [],
   );
   sky.top.value.set(look.sky);
   sky.horizon.value.set(look.horizon);
   floor.pool.value.set(look.pool);
-  floor.grid.value.set(look.grid);
+  floor.contact.value = grounded ? 0.62 : 0;
   const extent = wide ? 13 : 5.2;
   return (
     <>
@@ -109,13 +109,14 @@ export function Studio({ backdrop, high, wide, shadows }: { backdrop: Backdrop; 
           toneMapped={false}
           uniforms={floor}
           vertexShader="varying vec2 p; void main(){ p = position.xy; gl_Position = projectionMatrix * modelViewMatrix * vec4(position, 1.0); }"
-          fragmentShader={`varying vec2 p; uniform vec3 pool; uniform vec3 grid;
+          fragmentShader={`varying vec2 p; uniform vec3 pool; uniform float contact;
             void main(){
               float r = length(p);
               float glow = exp(-r * r / 70.0) * 0.62;
-              vec2 g = abs(fract(p - 0.5) - 0.5) / fwidth(p);
-              float line = (1.0 - min(min(g.x, g.y), 1.0)) * 0.09 * exp(-r * r / 90.0);
-              gl_FragColor = vec4(mix(pool, grid, line / max(glow + line, 0.001)), glow + line);
+              // Soft occlusion where the printer stands on the floor.
+              vec2 d = max(abs(p) - vec2(2.25, 2.35), 0.0);
+              float under = contact * exp(-length(d) * 2.6);
+              gl_FragColor = vec4(pool * (1.0 - under), max(glow, under));
               #include <colorspace_fragment>
             }`}
         />

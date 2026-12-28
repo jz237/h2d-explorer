@@ -1,4 +1,5 @@
 import * as THREE from "three";
+import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { parts, type Vec3 } from "../data/components";
 import { gearShape, hole, Kit, polygon, rect, slot, type Pt } from "./kit";
 import { rng, type Finish } from "./materials";
@@ -607,24 +608,43 @@ const builders: Record<string, (k: Kit) => void> = {
   },
 
   harness(k) {
+    // Loom up the rear corner and across behind the filament buffer.
     (["wireRed", "wireBlack", "wireYellow", "wireBlue", "wireWhite"] as Finish[]).forEach((f, i) => {
       const o = (i - 2) * 0.034;
-      k.tube(f, [[o, -1.9, 0], [o, -0.5, 0.05], [0.04 + o, 1.05, 0.02], [0.12 + o, 1.42, 0.12], [0.45, 1.6 + o * 0.5, 0.7]], 0.0165, 60);
+      k.tube(f, [[o, -1.9, 0], [o, -0.5, 0], [o, 1.1, -0.3], [0.12, 1.66 + o, -0.52], [0.6, 1.76 + o, -0.55], [2.1, 1.92 + o * 0.5, -0.55]], 0.0165, 60);
     });
-    for (let i = 0; i < 3; i++) k.box("white", [0.2, 0.03, 0.06], [0.02, -1.6 + i * 0.35, 0.01], 0.008);
-    // Drag chain: hollow links with pins, following one bend.
-    const chain = new THREE.CatmullRomCurve3([[0.12, -0.75, 0.1], [0.12, 0.7, 0.1], [0.14, 1.3, 0.24], [0.34, 1.55, 0.66], [0.62, 1.58, 1.15]].map((p) => new THREE.Vector3(...(p as Vec3))));
-    const n = 30;
+    for (let i = 0; i < 3; i++) k.box("white", [0.2, 0.03, 0.06], [0, -1.6 + i * 0.35, 0], 0.008);
+    k.box("satin", [0.26, 0.24, 0.16], [2.12, 1.92, -0.5], 0.03);
+    // Drag chain: loops round to the toolhead beside the guide tubes. Links are
+    // laid out one after another so the chain can follow the carriage.
+    const chain = new THREE.CatmullRomCurve3(
+      ([[2.2, 1.92, -0.44], [2.85, 1.95, -0.3], [3.3, 1.96, 0.35], [3.12, 1.98, 1.1], [2.5, 2.0, 1.42], [2.02, 1.96, 1.44]] as Vec3[]).map((p) => new THREE.Vector3(...p)),
+    );
+    const n = 34,
+      links: THREE.BufferGeometry[] = [];
     for (let i = 0; i < n; i++) {
-      const p = chain.getPointAt((i + 0.5) / n),
-        t = chain.getTangentAt((i + 0.5) / n),
-        e = new THREE.Euler().setFromQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), t));
-      k.at([p.x, p.y, p.z], () => {
-        for (const s of both) k.box("satin", [0.022, 0.088, 0.13], [s * 0.09, 0, 0], 0.006);
-        for (const s of both) k.box("black", [0.18, 0.045, 0.014], [0, 0, s * 0.056], 0);
-        k.cyl("grey", 0.022, 0.21, [0, 0.036, 0], "x");
-      }, [e.x, e.y, e.z]);
+      const y = chain.getTangentAt((i + 0.5) / n),
+        x = new THREE.Vector3(0, 1, 0).addScaledVector(y, -y.y).normalize(),
+        m = new THREE.Matrix4().makeBasis(x, y, new THREE.Vector3().crossVectors(x, y)).setPosition(chain.getPointAt((i + 0.5) / n));
+      const add = (w: number, h: number, d: number, a: number, b: number, c: number) =>
+        links.push(new THREE.BoxGeometry(w, h, d).toNonIndexed().translate(a, b, c).applyMatrix4(m));
+      for (const s of both) add(0.024, 0.082, 0.15, s * 0.07, 0, 0);
+      for (const s of both) add(0.12, 0.05, 0.016, 0, 0, s * 0.062);
+      add(0.166, 0.03, 0.04, 0, 0.036, 0);
     }
+    const inner = new Kit("chain");
+    inner.add("satin", new THREE.BoxGeometry(0.01, 0.01, 0.01));
+    const mesh = inner.build().children[0] as THREE.Mesh;
+    mesh.geometry.dispose();
+    const g = mergeGeometries(links)!;
+    (g.attributes.position as THREE.BufferAttribute).setUsage(THREE.DynamicDrawUsage);
+    mesh.geometry = g;
+    mesh.name = "flexible-feed-tube";
+    mesh.userData.restPositions = Float32Array.from(g.attributes.position.array);
+    mesh.userData.ring = g.attributes.position.count / n;
+    mesh.userData.rings = n;
+    mesh.frustumCulled = false;
+    k.group.add(mesh);
   },
 
   "chamber-heater"(k) {
@@ -643,16 +663,16 @@ const builders: Record<string, (k: Kit) => void> = {
   },
 
   "aux-fan"(k) {
-    // Blower housing with a wide louvred outlet.
-    const s = rect(1.24, 1.14, 0.2);
-    s.holes.push(hole(0.4, 0, 0));
-    k.plate("satin", s, 0.2, [0, 0, 0], "x", 0.03, 24);
-    k.fan([0, 0, 0], 0.4, "x", 0.14);
-    for (const r of [0.14, 0.26, 0.38]) k.tubeRing("black", r, 0.01, [0.1, 0, 0], "x");
-    for (let i = 0; i < 4; i++) k.box("black", [0.016, 0.8, 0.02], [0.1, 0, 0], 0, [(i / 4) * Math.PI, 0, 0]);
-    k.box("satin", [0.26, 0.24, 1.22], [0.13, -0.5, 0], 0.03);
-    for (let i = 0; i < 14; i++) k.box("black", [0.05, 0.17, 0.014], [0.25, -0.5, -0.52 + i * 0.08], 0, [0, 0.3, 0]);
-    for (const z of both) for (const y of both) k.screw([0.108, y * 0.44, z * 0.5], "x", 0.03);
+    // Tall moulded blower: closed curved face, wall-side intake, slotted outlet.
+    const side: Pt[] = [[-0.13, -0.62], [0.0, -0.76], [0.13, -0.7], [0.17, -0.42], [0.17, 0.3], [0.12, 0.66], [0.02, 0.82], [-0.13, 0.86]];
+    k.plate("satin", polygon(side), 1.16, [0, 0, 0], "z", 0.045);
+    k.plate("black", rect(1.0, 1.1, 0.16, 0, 0.16), 0.02, [0.175, 0, 0], "x", 0.008, 14);
+    k.plate("satin", rect(0.9, 1.0, 0.12, 0, 0.16), 0.03, [0.183, 0, 0], "x", 0.012, 14);
+    for (let i = 0; i < 15; i++) k.box("gloss", [0.05, 0.19, 0.03], [0.158, -0.55, -0.49 + i * 0.07], 0, [0, 0.35, -0.12]);
+    k.box("satin", [0.05, 0.02, 1.08], [0.18, -0.44, 0], 0.006);
+    k.fan([-0.16, 0.12, 0], 0.4, "x", 0.12);
+    for (const r of [0.14, 0.26, 0.38]) k.tubeRing("black", r, 0.01, [-0.225, 0.12, 0], "x");
+    for (const z of both) for (const y of [-0.32, 0.6]) k.screw([0.197, y, z * 0.38], "x", 0.026);
   },
 
   filter(k) {

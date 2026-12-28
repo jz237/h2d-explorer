@@ -6,6 +6,10 @@ export const systemGuides: Partial<
     title: "Separate the systems",
     body: "The door swings open and the panels clear first. The gantry then lifts out, the bed stack spreads and the toolhead comes forward in layers. Dashed lines lead each part back to its place. Drag the slider to study a transition.",
   },
+  Toolhead: {
+    title: "Open up the toolhead",
+    body: "Fifteen assemblies share one carriage. The rear cooling module, circuit board and carriage sit behind the extruders; the levers and smoked cover close the front. The lower row carries heat: sensors, heaters, lift, hotends and cooling duct. Drag the slider to close it up.",
+  },
   Motion: {
     title: "XY above. Z below.",
     body: "The toolhead travels across the X rail; the X assembly moves along Y rods. Three Z guide / leadscrew sets support the vertically moving bed. Speeds and belt routes are illustrative.",

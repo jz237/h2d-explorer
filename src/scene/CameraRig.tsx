@@ -5,7 +5,7 @@ import { Box3, Mesh, Raycaster, Vector3, type Intersection, type Scene } from "t
 import { acceleratedRaycast } from "three-mesh-bvh";
 import type { OrbitControls as OrbitImpl } from "three-stdlib";
 import { byId, parts } from "../data/components";
-import { explodedPosition } from "./explosionTransforms";
+import { explodedPosition, explodedSwing } from "./explosionTransforms";
 import type { ViewerState } from "./types";
 import { samplePattern, getPrintPattern, NOZZLE_Y } from "./printPatterns";
 const facing: Record<string, [number, number, number]> = {
@@ -22,23 +22,41 @@ const facing: Record<string, [number, number, number]> = {
   top: [0.4, 0.9, 0.7],
   bed: [0.4, 0.55, 0.8],
 };
+/** Measure with every part where it is heading, not where it is mid-slide. */
+function settled<T>(scene: Scene, state: ViewerState, measure: () => T): T {
+  const moved = parts.flatMap((part) => {
+    const group = scene.getObjectByName(part.id)?.parent;
+    if (!group || state.explosion === 0) return [];
+    const was = { group, position: group.position.clone(), turn: group.rotation.y };
+    group.position.set(...explodedPosition(part, state));
+    if (part.hinge) group.rotation.y = explodedSwing(part, state);
+    return [was];
+  });
+  scene.updateMatrixWorld(true);
+  const result = measure();
+  for (const { group, position, turn } of moved) {
+    group.position.copy(position);
+    group.rotation.y = turn;
+  }
+  scene.updateMatrixWorld(true);
+  return result;
+}
 /** Parts standing between the new viewpoint and the selected assembly. */
 function findBlockers(scene: Scene, eye: Vector3, box: Box3, selected: string) {
   const ray = new Raycaster(),
     center = box.getCenter(new Vector3()),
     half = box.getSize(new Vector3()).multiplyScalar(0.38),
     found = new Set<string>();
-  for (const [a, b, c] of [
-    [0, 0, 0],
-    [1, 1, 1],
-    [-1, 1, 1],
-    [1, -1, 1],
-    [-1, -1, 1],
-    [1, 1, -1],
-    [-1, 1, -1],
-    [1, -1, -1],
-    [-1, -1, -1],
-  ]) {
+  // Hidden parts block nothing.
+  const standing = parts.flatMap((part) => {
+    const model = scene.getObjectByName(part.id);
+    return model?.parent?.visible && part.id !== selected ? [{ id: part.id, model }] : [];
+  });
+  // Corners, edge middles and centre: a thin part can pass between corners.
+  for (let i = 0; i < 27; i++) {
+    const a = (i % 3) - 1,
+      b = (Math.floor(i / 3) % 3) - 1,
+      c = Math.floor(i / 9) - 1;
     const to = center.clone().add(new Vector3(a, b, c).multiply(half)),
       direction = to.sub(eye);
     ray.far = direction.length() * 0.98;
@@ -46,15 +64,15 @@ function findBlockers(scene: Scene, eye: Vector3, box: Box3, selected: string) {
     // Only what stands in front of the assembly, never what it contains.
     const entry = ray.ray.intersectBox(box, new Vector3());
     if (entry) ray.far = entry.distanceTo(eye) * 0.99;
-    for (const part of parts) {
-      if (part.id === selected || found.has(part.id)) continue;
+    for (const { id, model } of standing) {
+      if (found.has(id)) continue;
       const hits: Intersection[] = [];
       // Ghosted parts opt out of normal picking, so test the triangles directly.
-      scene.getObjectByName(part.id)?.traverse((o) => {
+      model.traverse((o) => {
         if (o instanceof Mesh && !hits.length)
           acceleratedRaycast.call(o, ray, hits);
       });
-      if (hits.length) found.add(part.id);
+      if (hits.length) found.add(id);
     }
   }
   return [...found];
@@ -81,18 +99,26 @@ export function CameraRig({
       state.mode === "Exploded" ? 0.8 : 0,
     );
     const positions = {
-      Perspective: [10, 8.1, 13],
+      // The separated parts overlap least from further round the side.
+      Perspective: state.mode === "Exploded" ? [10, 8.1, 13] : [8, 7.2, 14.6],
       Front: [0, 3.3, 16],
       Rear: [0, 3.3, -16],
       Left: [-16, 3.3, 0],
       Right: [16, 3.3, 0],
       Top: [0, 19, 0.01],
-      Interior: [4, 5.4, 7],
+      Interior: [1.5, 4.9, 8.3],
     };
     let eye = new Vector3(...positions[state.view])
       .sub(target)
       .multiplyScalar(scale)
       .add(target);
+    if (state.mode === "Toolhead" && state.view === "Perspective") {
+      // Three-quarter view along the line the toolhead opens on.
+      target.set(0, 4.15, 0.55);
+      eye = target.clone().add(
+        new Vector3(8.6, 2.9, 5.2).multiplyScalar(Math.max(1, 1.45 / (size.width / size.height)) * 0.94),
+      );
+    }
     if (
       state.mode === "Print demo" &&
       state.view === "Perspective" &&
@@ -106,29 +132,28 @@ export function CameraRig({
     }
     if (state.selected) {
       const p = byId[state.selected];
-      target = new Vector3(...explodedPosition(p, state.explosion));
-      const model = scene.getObjectByName(p.id);
-      let radius = 1.4,
-        bounds: Box3 | null = null;
-      if (model) {
-        scene.updateMatrixWorld(true);
-        const box = new Box3().setFromObject(model);
-        box.getCenter(target);
-        bounds = box;
-        radius = box.getSize(new Vector3()).length() / 2;
-      }
-      // Fit the assembly, and look at the side that carries its detail.
-      const aspect = size.width / size.height;
-      const distance =
-        Math.min(17, Math.max(1.7, radius * 3.3)) * Math.max(1, 0.95 / aspect);
-      eye = target
-        .clone()
-        .add(
-          new Vector3(...(facing[p.id] ?? [0.48, 0.36, 0.86]))
-            .normalize()
-            .multiplyScalar(distance),
-        );
-      if (bounds) blockers = findBlockers(scene, eye, bounds, p.id);
+      settled(scene, state, () => {
+        const model = scene.getObjectByName(p.id),
+          box = model && new Box3().setFromObject(model);
+        let radius = 1.4;
+        target = new Vector3(...explodedPosition(p, state));
+        if (box) {
+          box.getCenter(target);
+          radius = box.getSize(new Vector3()).length() / 2;
+        }
+        // Fit the assembly, and look at the side that carries its detail.
+        const aspect = size.width / size.height;
+        const distance =
+          Math.min(17, Math.max(1.7, radius * 3.3)) * Math.max(1, 0.95 / aspect);
+        eye = target
+          .clone()
+          .add(
+            new Vector3(...(facing[p.id] ?? [0.48, 0.36, 0.86]))
+              .normalize()
+              .multiplyScalar(distance),
+          );
+        if (box) blockers = findBlockers(scene, eye, box, p.id);
+      });
     }
     if (state.tourFocus.length && !state.selected) {
       const points = state.tourFocus.map(

@@ -3,6 +3,7 @@ import type { PrintModel, PrintKind, PrintCamera } from "../data/printGallery";
 export const modes = [
   "Standard",
   "Exploded",
+  "Toolhead",
   "Motion",
   "Filament",
   "Heat map",
@@ -29,6 +30,7 @@ export const qualities = ["Auto", "Balanced", "High"] as const;
 export interface ViewerState {
   backdrop: Backdrop;
   guides: boolean;
+  doorOpen: boolean;
   printModel: PrintModel;
   printLayers: PrintKind[];
   printCamera: PrintCamera;
@@ -66,6 +68,7 @@ export const initialViewer: ViewerState = {
   quality: qualities.find((q) => q.toLowerCase() === asked) ?? "Auto",
   backdrop: "Graphite",
   guides: true,
+  doorOpen: false,
   explosion: 0,
   mode: "Standard",
   selected: null,
